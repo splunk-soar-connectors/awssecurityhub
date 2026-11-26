@@ -15,23 +15,35 @@
 #
 #
 import ast
+import hashlib
 import ipaddress
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from enum import Enum, auto
 
 import phantom.app as phantom
 import requests
 from boto3 import Session, client
 from botocore.config import Config
 from phantom.action_result import ActionResult
-from phantom.base_connector import BaseConnector
+from phantom.base_connector import ActionCancelException, BaseConnector
 
 from awssecurityhub_consts import *
+
+
+SECURITY_HUB_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}(?::?\d{2})?)")
 
 
 class RetVal(tuple):
     def __new__(cls, val1, val2=None):
         return tuple.__new__(RetVal, (val1, val2))
+
+
+class IngestionOutcome(Enum):
+    HANDLED = auto()
+    RETRY = auto()
+    REJECTED = auto()
 
 
 class AwsSecurityHubConnector(BaseConnector):
@@ -106,9 +118,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return phantom.APP_SUCCESS
 
     def finalize(self):
-        # Save the state, this data is saved accross actions and app upgrades
-        self.save_state(self._state)
-        return phantom.APP_SUCCESS
+        return self.save_state(self._state)
 
     def _get_error_message_from_exception(self, e):
         """
@@ -240,7 +250,7 @@ class AwsSecurityHubConnector(BaseConnector):
         """This function is used to create the container in Splunk SOAR using finding data.
 
         :param finding: Data of single finding
-        :return: container_id
+        :return: container ID and any error message
         """
 
         container_dict = {}
@@ -251,15 +261,9 @@ class AwsSecurityHubConnector(BaseConnector):
         container_creation_status, container_creation_message, container_id = self.save_container(container=container_dict)
 
         if phantom.is_fail(container_creation_status):
-            self.debug_print(container_creation_message)
-            self.save_progress(
-                "Error while creating container for finding {finding_id}. {error_message}".format(
-                    finding_id=finding["Id"], error_message=container_creation_message
-                )
-            )
-            return None
+            return None, container_creation_message
 
-        return container_id
+        return container_id, None
 
     def _create_artifacts(self, finding, container_id):
         """This function is used to create artifacts in given container using finding data.
@@ -307,74 +311,258 @@ class AwsSecurityHubConnector(BaseConnector):
 
         return phantom.APP_SUCCESS, "Artifacts created successfully"
 
+    @staticmethod
+    def _finding_validation_error(finding):
+        if not isinstance(finding, dict):
+            return "finding must be an object"
+        for field in ("Id", "Title"):
+            if not isinstance(finding.get(field), str) or not finding[field].strip():
+                return f"{field} must be a non-empty string"
+        if not isinstance(finding.get("Description"), str):
+            return "Description must be a string"
+        resources = finding.get("Resources")
+        if not isinstance(resources, list):
+            return "Resources must be a list"
+        for resource in resources:
+            if not isinstance(resource, dict) or not all(isinstance(resource.get(key), str) for key in ("Id", "Type")):
+                return "each resource must have a string Id and Type"
+            if "Details" in resource and not isinstance(resource["Details"], dict):
+                return "resource Details must be an object"
+        return None
+
+    def _save_finding(self, finding):
+        try:
+            container_id, error = self._create_container(finding)
+            if not container_id:
+                return f"container save failed: {error or 'no container ID returned'}"
+            status, message = self._create_artifacts(finding, container_id)
+            if phantom.is_fail(status):
+                return f"artifact save failed: {message}"
+        except ActionCancelException:
+            raise
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        return None
+
+    def _ingest_finding(self, finding, failed_attempts, source=""):
+        fields = finding if isinstance(finding, dict) else {}
+        reference = f"{fields.get('Id')!r} (product {fields.get('ProductArn')!r}, updated {fields.get('UpdatedAt')!r}{source})"
+        if error := self._finding_validation_error(finding):
+            self.save_progress(f"Rejected Security Hub finding {reference}: {error}")
+            return IngestionOutcome.REJECTED
+
+        if error := self._save_finding(finding):
+            attempt = failed_attempts + 1
+            if attempt >= AWSSECURITYHUB_FINDING_MAX_ATTEMPTS:
+                self.save_progress(
+                    f"Stopped retrying Security Hub finding {reference} after {attempt} failed saves. Last error: {error[:500]!r}"
+                )
+                return IngestionOutcome.REJECTED
+            self.save_progress(f"Could not save Security Hub finding {reference} (attempt {attempt}); will retry. Error: {error[:500]!r}")
+            return IngestionOutcome.RETRY
+
+        return IngestionOutcome.HANDLED
+
+    @staticmethod
+    def _decode_sqs_findings(body):
+        if not isinstance(body, str):
+            return None, "message body must be a string"
+        try:
+            event = json.loads(body)
+        except ValueError:
+            return None, "message body is not JSON"
+        detail = event.get("detail") if isinstance(event, dict) else None
+        if not isinstance(detail, dict):
+            return None, "detail must be an object"
+        findings = detail.get("findings")
+        if not isinstance(findings, list) or not findings:
+            return None, "detail.findings must be a non-empty list"
+        return findings, None
+
     def _poll_from_sqs(self, action_result, url, max_containers, param):
         if phantom.is_fail(self._create_client(action_result, "sqs", param)):
             return None
 
         self.debug_print(f"Max containers to poll for: {max_containers}")
 
-        findings = []
         message_records = []
-        while len(findings) < max_containers:
-            ret_val, resp_json = self._make_boto_call(
+        records_by_id = {}
+        deferred = False
+        remaining = max_containers
+        message_progress = self._state.setdefault("sqs_message_progress", {})
+        deferred_message_ids = self._state.setdefault("sqs_deferred_message_ids", [])
+        if not isinstance(deferred_message_ids, list):
+            deferred_message_ids = self._state["sqs_deferred_message_ids"] = []
+        while remaining > 0:
+            ret_val, response = self._make_boto_call(
                 action_result, "receive_message", QueueUrl=url, MaxNumberOfMessages=AWSSECURITYHUB_SQS_MESSAGE_LIMIT
             )
-
             if phantom.is_fail(ret_val):
                 return None
 
-            if "Messages" not in resp_json:
-                return findings, message_records
+            messages = response.get("Messages", [])
+            if not messages:
+                break
 
-            for message in resp_json["Messages"]:
-                try:
-                    message_dict = json.loads(message.get("Body", "{}"))
-                except Exception:
-                    self.debug_print(
-                        "Skipping the following sqs message because of failure to extract finding object: {}".format(message.get("Body", "{}"))
-                    )
+            priority_order = {message_id: index for index, message_id in enumerate(deferred_message_ids)}
+            received_messages = sorted(messages, key=lambda message: priority_order.get(message.get("MessageId"), len(priority_order)))
+            record_count = len(message_records)
+            for message_index, message in enumerate(received_messages):
+                message_id = message.get("MessageId")
+                receipt_handle = message.get("ReceiptHandle")
+                if message_id in records_by_id:
+                    if receipt_handle:
+                        records_by_id[message_id]["receipt_handle"] = receipt_handle
                     continue
-
-                if message_dict and message_dict.get("detail", {}).get("findings", []):
-                    message_findings = message_dict["detail"]["findings"]
+                if message_id in deferred_message_ids:
+                    deferred_message_ids.remove(message_id)
+                record = {"message_id": message_id, "receipt_handle": receipt_handle}
+                message_body = message.get("Body")
+                message_findings, rejection = self._decode_sqs_findings(message_body)
+                if not message_id or not receipt_handle:
+                    record["delivery_error"] = "message is missing its ID or receipt handle"
+                    remaining -= 1
+                elif rejection:
+                    record["rejection"] = rejection
+                    remaining -= 1
                 else:
-                    self.debug_print(f"Skipping the following sqs message because of failure to extract finding object: {message_dict}")
+                    body_sha256 = hashlib.sha256(message_body.encode()).hexdigest()
+                    saved_progress = message_progress.get(message_id, {})
+                    if not isinstance(saved_progress, dict) or saved_progress.get("body_sha256") != body_sha256:
+                        saved_progress = {}
+
+                    occurrence_count = len(message_findings)
+                    next_occurrence = saved_progress.get("next_occurrence", 0)
+                    if not isinstance(next_occurrence, int) or not 0 <= next_occurrence < occurrence_count:
+                        next_occurrence = 0
+                    completed = set(saved_progress.get("completed_occurrences", []))
+                    occurrence_order = [*range(next_occurrence, occurrence_count), *range(next_occurrence)]
+                    pending = [(index, message_findings[index]) for index in occurrence_order if index not in completed]
+                    selected = pending[:remaining]
+                    deferred = deferred or len(selected) < len(pending)
+                    record.update(
+                        body_sha256=body_sha256,
+                        occurrence_count=occurrence_count,
+                        selected_occurrences=selected,
+                        saved_progress=saved_progress,
+                    )
+                    # Fully handled messages still use a slot while their acknowledgement is retried.
+                    remaining -= max(len(selected), 1)
+
+                message_records.append(record)
+                if message_id:
+                    records_by_id[message_id] = record
+                if remaining <= 0:
+                    remaining_messages = received_messages[message_index + 1 :]
+                    deferred = deferred or bool(remaining_messages)
+                    for deferred_message in remaining_messages:
+                        deferred_message_id = deferred_message.get("MessageId")
+                        if deferred_message_id and deferred_message_id not in deferred_message_ids:
+                            deferred_message_ids.append(deferred_message_id)
+                    del deferred_message_ids[:-100]
+                    break
+            if len(message_records) == record_count:
+                break
+
+        return message_records, deferred
+
+    def _ingest_sqs_messages(self, action_result, url, message_records):
+        failed = False
+        message_progress = self._state["sqs_message_progress"]
+        for record in message_records:
+            message_id = record["message_id"]
+            if delivery_error := record.get("delivery_error"):
+                self.save_progress(f"Could not process SQS message {message_id!r}: {delivery_error}")
+                failed = True
+                continue
+            if rejection := record.get("rejection"):
+                self.save_progress(f"Rejected SQS message {message_id!r}: {rejection}")
+                failed = True
+            else:
+                progress = record["saved_progress"]
+                completed = set(progress.get("completed_occurrences", []))
+                attempts = progress.get("failed_attempts", {})
+                selected = record["selected_occurrences"]
+                for index, finding in selected:
+                    key = str(index)
+                    failed_attempts = attempts.get(key, 0)
+                    result = self._ingest_finding(finding, failed_attempts, f", SQS message {message_id!r}, position {index}")
+                    failed = failed or result != IngestionOutcome.HANDLED
+                    if result == IngestionOutcome.RETRY:
+                        attempts[key] = failed_attempts + 1
+                    else:
+                        completed.add(index)
+                        attempts.pop(key, None)
+
+                occurrence_count = record["occurrence_count"]
+                next_occurrence = (selected[-1][0] + 1) % occurrence_count if selected else 0
+                message_progress[message_id] = {
+                    "body_sha256": record["body_sha256"],
+                    "completed_occurrences": sorted(completed),
+                    "failed_attempts": attempts,
+                    "next_occurrence": next_occurrence,
+                }
+                if not set(range(occurrence_count)).issubset(completed):
                     continue
 
-                remaining = max_containers - len(findings)
-                selected_findings = message_findings[:remaining]
-                findings.extend(selected_findings)
-                message_records.append(
-                    {
-                        "receipt_handle": message["ReceiptHandle"],
-                        "finding_ids": [finding.get("Id") for finding in selected_findings],
-                        "complete": len(selected_findings) == len(message_findings),
-                    }
-                )
+            status, _ = self._make_boto_call(action_result, "delete_message", QueueUrl=url, ReceiptHandle=record["receipt_handle"])
+            if phantom.is_fail(status):
+                failed = True
+                self.save_progress(f"Could not acknowledge SQS message {message_id!r}; SQS may redeliver it")
+            else:
+                message_progress.pop(message_id, None)
 
-                if len(findings) >= max_containers:
-                    break
+        return failed
 
-            self.send_progress(f"Received {min(len(findings), max_containers)} messages")
+    def _get_scheduled_poll_start(self, now):
+        fallback_start = now - timedelta(days=self._scheduled_poll_days)
+        first_run = self._state.get("first_run", True) and "last_ingested_date" not in self._state
+        state_key = "initial_poll_start" if first_run else "last_ingested_date"
+        saved_start = self._state.get(state_key)
+        parsed_start = self._parse_timestamp(saved_start)
+        if parsed_start is not None and parsed_start <= now:
+            return saved_start
+        start = fallback_start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        self._state[state_key] = start
+        return start
 
-        return findings, message_records
+    @staticmethod
+    def _parse_timestamp(value):
+        if not isinstance(value, str):
+            return None
+        match = SECURITY_HUB_TIMESTAMP.fullmatch(value)
+        if not match:
+            return None
+        base, fraction, zone = match.groups()
+        if zone == "Z":
+            zone = "+00:00"
+        elif len(zone) == 3:
+            zone += ":00"
+        elif len(zone) == 5:
+            zone = f"{zone[:3]}:{zone[3:]}"
+        hours, minutes = map(int, zone[1:].split(":"))
+        if minutes >= 60 or hours * 60 + minutes > 18 * 60:
+            return None
+        # Python 3.9 requires three or six fractional digits. Round down so
+        # a checkpoint derived from this timestamp cannot skip a finding.
+        microseconds = (fraction or "").ljust(6, "0")[:6]
+        try:
+            return datetime.fromisoformat(f"{base}.{microseconds}{zone}").astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return None
 
-    def _poll_from_security_hub(self, action_result, max_containers, param):
+    def _poll_from_security_hub(self, action_result, max_containers, param, poll_now):
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return None
 
-        end_date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        now = datetime.now(timezone.utc)
+        end_date = now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         self._poll_window_end = end_date
-        if self.is_poll_now():
+        if poll_now:
             days = self._poll_now_days
             filters = {"UpdatedAt": [{"DateRange": {"Value": days, "Unit": "DAYS"}}]}
-        elif self._state.get("first_run", True):
-            days = self._scheduled_poll_days
-            filters = {"UpdatedAt": [{"DateRange": {"Value": days, "Unit": "DAYS"}}]}
         else:
-            start_date = self._state.get("last_ingested_date")
-            if not start_date:
-                start_date = (datetime.now(timezone.utc) - timedelta(days=self._scheduled_poll_days)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            start_date = self._get_scheduled_poll_start(now)
             filters = {"UpdatedAt": [{"Start": start_date, "End": end_date}]}
 
         findings = self._paginator("get_findings", filters, max_containers, action_result)
@@ -384,102 +572,88 @@ class AwsSecurityHubConnector(BaseConnector):
 
         return findings
 
+    def _ingest_direct_findings(self, findings, poll_now):
+        retry_state = {} if poll_now else self._state.get("direct_finding_attempts", {})
+        window_end = self._parse_timestamp(self._poll_window_end)
+
+        # An unusable timestamp cannot advance the checkpoint.
+        dated_findings = []
+        for finding in findings:
+            fields = finding if isinstance(finding, dict) else {}
+            timestamp = self._parse_timestamp(fields.get("UpdatedAt"))
+            if timestamp is not None and timestamp > window_end:
+                timestamp = None
+            dated_findings.append((timestamp, finding))
+        earliest = datetime.min.replace(tzinfo=timezone.utc)
+        dated_findings.sort(key=lambda item: item[0] or earliest)
+
+        checkpoint = None
+        blocked = False
+        failed = False
+        retained_attempts = {}
+        for timestamp, finding in dated_findings:
+            fields = finding if isinstance(finding, dict) else {}
+            identity = [fields.get(name) for name in ("ProductArn", "Id", "UpdatedAt")]
+            if not identity[1]:
+                identity.append(finding)
+            key = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
+            attempts = retry_state.get(key, 0)
+            if attempts >= AWSSECURITYHUB_FINDING_MAX_ATTEMPTS:
+                retained_attempts[key] = (timestamp, attempts)
+            else:
+                result = self._ingest_finding(finding, attempts)
+                failed = failed or result != IngestionOutcome.HANDLED
+                if result == IngestionOutcome.RETRY:
+                    retained_attempts[key] = (timestamp, attempts + 1)
+                    blocked = True
+                elif result == IngestionOutcome.REJECTED:
+                    retained_attempts[key] = (timestamp, AWSSECURITYHUB_FINDING_MAX_ATTEMPTS)
+
+            if not blocked and timestamp is not None:
+                checkpoint = timestamp
+
+        if not poll_now:
+            if checkpoint is None and not blocked:
+                checkpoint = window_end
+            if checkpoint is not None:
+                previous = self._state.get("last_ingested_date")
+                if self._parse_timestamp(previous) != checkpoint:
+                    self._state["last_ingested_date"] = checkpoint.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                self._state["first_run"] = False
+                self._state.pop("initial_poll_start", None)
+            self._state["direct_finding_attempts"] = {
+                key: attempts
+                for key, (timestamp, attempts) in retained_attempts.items()
+                if checkpoint is None or timestamp is None or timestamp >= checkpoint
+            }
+
+        return failed
+
     def _handle_on_poll(self, param):
-        """This function is used to handle on_poll.
-
-        :param param: Dictionary of input parameters
-        :return: status success/failure
-        """
-
         self.save_progress(f"In action handler for: {self.get_action_identifier()}")
         action_result = self.add_action_result(ActionResult(dict(param)))
-
-        config = self.get_config()
-        container_count = int(param.get(phantom.APP_JSON_CONTAINER_COUNT))
-
-        sqs_message_records = []
-        polling_sqs = bool(config.get("sqs_url"))
-        if polling_sqs:
-            poll_result = self._poll_from_sqs(action_result, config["sqs_url"], container_count, param)
-            if poll_result is None:
-                findings = None
-            else:
-                findings, sqs_message_records = poll_result
+        container_count = int(param[phantom.APP_JSON_CONTAINER_COUNT])
+        sqs_url = self.get_config().get("sqs_url")
+        deferred = False
+        if sqs_url:
+            result = self._poll_from_sqs(action_result, sqs_url, container_count, param)
+            if result is None:
+                return action_result.get_status()
+            message_records, deferred = result
+            failed = self._ingest_sqs_messages(action_result, sqs_url, message_records)
         else:
-            findings = self._poll_from_security_hub(action_result, container_count, param)
+            poll_now = self.is_poll_now()
+            findings = self._poll_from_security_hub(action_result, container_count, param, poll_now)
+            if findings is None:
+                self.save_progress("Failed to get findings")
+                return action_result.get_status()
+            self.save_progress("Ingesting data" if findings else "No findings found")
+            failed = self._ingest_direct_findings(findings, poll_now)
 
-        if findings:
-            self.save_progress("Ingesting data")
-        elif findings is None:
-            self.save_progress("Failed to get findings")
-            return action_result.get_status()
-        else:
-            self.save_progress("No findings found")
-
-        if not polling_sqs:
-            findings.sort(key=lambda finding: finding.get("UpdatedAt", ""))
-
-        successful_finding_ids = set()
-        last_successful_updated_at = None
-        ingestion_failed = False
-
-        for finding in findings:
-            try:
-                container_id = self._create_container(finding)
-            except Exception as exc:
-                self.debug_print(f"Error while creating container for finding {finding.get('Id', 'unknown')}: {exc}")
-                container_id = None
-
-            if not container_id:
-                ingestion_failed = True
-                if not polling_sqs:
-                    break
-                continue
-
-            # Create artifacts for specific finding
-            try:
-                artifacts_creation_status, artifacts_creation_message = self._create_artifacts(finding=finding, container_id=container_id)
-            except Exception as exc:
-                self.debug_print(f"Error while creating artifacts for finding {finding.get('Id', 'unknown')}: {exc}")
-                artifacts_creation_status = phantom.APP_ERROR
-                artifacts_creation_message = str(exc)
-
-            if phantom.is_fail(artifacts_creation_status):
-                self.debug_print(f"Error while creating artifacts for container with ID {container_id}. {artifacts_creation_message}")
-                ingestion_failed = True
-                if not polling_sqs:
-                    break
-                continue
-
-            finding_id = finding.get("Id")
-            if finding_id:
-                successful_finding_ids.add(finding_id)
-            last_successful_updated_at = finding.get("UpdatedAt") or last_successful_updated_at
-
-        if polling_sqs:
-            for message_record in sqs_message_records:
-                finding_ids = set(message_record["finding_ids"])
-                if message_record["complete"] and finding_ids and finding_ids.issubset(successful_finding_ids):
-                    ret_val, _ = self._make_boto_call(
-                        action_result,
-                        "delete_message",
-                        QueueUrl=config["sqs_url"],
-                        ReceiptHandle=message_record["receipt_handle"],
-                    )
-                    if phantom.is_fail(ret_val):
-                        ingestion_failed = True
-                        self.debug_print("Could not delete a fully ingested SQS message; it will be retried.")
-        elif not self.is_poll_now():
-            if last_successful_updated_at:
-                self._state["last_ingested_date"] = last_successful_updated_at
-                self._state["first_run"] = False
-            elif not findings and not ingestion_failed:
-                self._state["last_ingested_date"] = self._poll_window_end
-                self._state["first_run"] = False
-
-        if ingestion_failed:
-            return action_result.set_status(phantom.APP_ERROR, "One or more findings were not durably ingested and will be retried")
-
+        if failed:
+            return action_result.set_status(phantom.APP_ERROR, "Ingestion had failures. See poll progress for retries and rejections.")
+        if deferred:
+            return action_result.set_status(phantom.APP_SUCCESS, "Some SQS findings were deferred by the poll cap and remain queued for retry")
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _handle_get_findings(self, param):
@@ -577,6 +751,7 @@ class AwsSecurityHubConnector(BaseConnector):
 
     def _paginator(self, method_name, filters, limit, action_result):
         list_items = list()
+        requested_limit = int(limit) if limit else AWSSECURITYHUB_MAX_PAGINATION_ITEMS
         next_token = None
         seen_tokens = set()
         page_count = 0
@@ -587,23 +762,29 @@ class AwsSecurityHubConnector(BaseConnector):
                 action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED)
                 return None
 
+            remaining = min(requested_limit, AWSSECURITYHUB_MAX_PAGINATION_ITEMS) - len(list_items)
+            if remaining <= 0:
+                return list_items
+            page_allowance = min(AWSSECURITYHUB_MAX_PER_PAGE_LIMIT, remaining)
+
             if next_token:
                 ret_val, response = self._make_boto_call(
-                    action_result, method_name, Filters=filters, NextToken=next_token, MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT
+                    action_result, method_name, Filters=filters, NextToken=next_token, MaxResults=page_allowance
                 )
             else:
-                ret_val, response = self._make_boto_call(
-                    action_result, method_name, Filters=filters, MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT
-                )
+                ret_val, response = self._make_boto_call(action_result, method_name, Filters=filters, MaxResults=page_allowance)
 
             if phantom.is_fail(ret_val):
                 return None
 
-            if response.get("Findings"):
-                list_items.extend(response.get("Findings"))
+            page_findings = response.get("Findings", [])
+            if not isinstance(page_findings, list) or len(page_findings) > page_allowance:
+                action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_PAGE_OVERSIZED)
+                return None
+            list_items.extend(page_findings)
 
-            if limit and len(list_items) >= int(limit):
-                return list_items[: int(limit)]
+            if limit and len(list_items) >= requested_limit:
+                return list_items[:requested_limit]
 
             next_token = response.get("NextToken")
             if not next_token:
@@ -628,26 +809,17 @@ class AwsSecurityHubConnector(BaseConnector):
 
         findings_id = param["findings_id"]
 
-        valid_findings_id, _, finding = self._validate_findings_id(findings_id, None, action_result)
-
-        if not (valid_findings_id and finding):
+        findings = self._get_findings_by_id(findings_id, None, action_result)
+        if findings is None:
             return action_result.get_status()
 
-        filters = {"Id": [{"Value": findings_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
-        ret_val, response = self._make_boto_call(action_result, "get_findings", Filters=filters)
-
-        if phantom.is_fail(ret_val):
-            return action_result.get_status()
-
-        for finding in response.get("Findings", []):
-            resources = finding.get("Resources")
-            if resources:
-                for resource in resources:
-                    resource_type = resource.get("Type")
-                    if resource_type and "AwsEc2Instance" == resource_type:
-                        instance_list = resource.get("Id", "").split(":instance/i-")
-                        if instance_list and len(instance_list) == 2:
-                            resource["InstanceId"] = f"i-{instance_list[1]}"
+        for finding in findings:
+            for resource in finding.get("Resources") or []:
+                resource_type = resource.get("Type")
+                if resource_type and "AwsEc2Instance" == resource_type:
+                    instance_list = resource.get("Id", "").split(":instance/i-")
+                    if instance_list and len(instance_list) == 2:
+                        resource["InstanceId"] = f"i-{instance_list[1]}"
             action_result.add_data(finding)
 
         summary = action_result.update_summary({})
@@ -656,30 +828,26 @@ class AwsSecurityHubConnector(BaseConnector):
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _validate_findings_id(self, findings_id, record_state, action_result):
-        valid_finding = None
+        findings = self._get_findings_by_id(findings_id, AWSSECURITYHUB_MAX_PER_PAGE_LIMIT, action_result)
+        if findings is None:
+            return (False, False, None)
 
+        finding = findings[0]
+        if record_state and finding.get("RecordState") == record_state:
+            action_result.set_status(phantom.APP_SUCCESS, AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(record_state=record_state))
+            return (True, False, finding)
+        return (True, True, finding)
+
+    def _get_findings_by_id(self, findings_id, limit, action_result):
         filters = {"Id": [{"Comparison": AWSSECURITYHUB_EQUALS_CONSTS, "Value": findings_id}]}
-
-        # Validation of the correctness of the findings_id
-        list_findings = self._paginator("get_findings", filters, None, action_result)
-
-        if list_findings is None:
-            return (False, False, None)
-
-        for finding in list_findings:
-            if finding.get("Id") == findings_id:
-                if record_state and finding.get("RecordState") == record_state:
-                    action_result.set_status(
-                        phantom.APP_SUCCESS, AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(record_state=record_state)
-                    )
-                    return (True, False, finding)
-                valid_finding = finding
-                break
-        else:
+        findings = self._paginator("get_findings", filters, limit, action_result)
+        if findings is None:
+            return None
+        matches = [finding for finding in findings if isinstance(finding, dict) and finding.get("Id") == findings_id]
+        if not matches:
             action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_INVALID_FINDING_ID)
-            return (False, False, None)
-
-        return (True, True, valid_finding)
+            return None
+        return matches
 
     def _handle_archive_findings(self, param):
         action_result = self.add_action_result(ActionResult(dict(param)))
