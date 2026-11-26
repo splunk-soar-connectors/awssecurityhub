@@ -63,6 +63,10 @@ class AwsSecurityHubConnector(BaseConnector):
         # modify this as you deem fit.
         self._base_url = None
 
+    @staticmethod
+    def _sanitize_action_parameters(param):
+        return {key: value for key, value in param.items() if key != "credentials"}
+
     def _handle_get_ec2_role(self):
         session = Session(region_name=self._region)
         credentials = session.get_credentials()
@@ -230,7 +234,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return phantom.APP_SUCCESS, resp_json
 
     def _handle_test_connectivity(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         self.save_progress("Connecting to endpoint")
 
@@ -631,7 +635,7 @@ class AwsSecurityHubConnector(BaseConnector):
 
     def _handle_on_poll(self, param):
         self.save_progress(f"In action handler for: {self.get_action_identifier()}")
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
         container_count = int(param[phantom.APP_JSON_CONTAINER_COUNT])
         sqs_url = self.get_config().get("sqs_url")
         deferred = False
@@ -657,7 +661,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _handle_get_findings(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return action_result.get_status()
@@ -802,7 +806,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return list_items
 
     def _handle_get_related_findings(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return action_result.get_status()
@@ -850,7 +854,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return matches
 
     def _handle_archive_findings(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return action_result.get_status()
@@ -893,7 +897,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _handle_unarchive_findings(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return action_result.get_status()
@@ -936,7 +940,7 @@ class AwsSecurityHubConnector(BaseConnector):
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _handle_add_note(self, param):
-        action_result = self.add_action_result(ActionResult(dict(param)))
+        action_result = self.add_action_result(ActionResult(self._sanitize_action_parameters(param)))
 
         if phantom.is_fail(self._create_client(action_result, "securityhub", param)):
             return action_result.get_status()
