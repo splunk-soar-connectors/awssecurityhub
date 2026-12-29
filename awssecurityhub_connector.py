@@ -642,7 +642,7 @@ class AwsSecurityHubConnector(BaseConnector):
             if resources:
                 for resource in resources:
                     resource_type = resource.get("Type")
-                    if resource_type and "AwsEc2Instance" == resource_type:
+                    if resource_type and resource_type == "AwsEc2Instance":
                         instance_list = resource.get("Id", "").split(":instance/i-")
                         if instance_list and len(instance_list) == 2:
                             resource["InstanceId"] = f"i-{instance_list[1]}"
@@ -735,7 +735,7 @@ class AwsSecurityHubConnector(BaseConnector):
             if resources:
                 for resource in resources:
                     resource_type = resource.get("Type")
-                    if resource_type and "AwsEc2Instance" == resource_type:
+                    if resource_type and resource_type == "AwsEc2Instance":
                         instance_list = resource.get("Id", "").split(":instance/i-")
                         if instance_list and len(instance_list) == 2:
                             resource["InstanceId"] = f"i-{instance_list[1]}"
