@@ -59,7 +59,11 @@ AWSSECURITYHUB_FINDING_CEF_TYPES = {
     "ProductFields.action/networkConnectionAction/remoteIpDetails/ipAddressV4": ["ip"],
 }
 
-AWSSECURITYHUB_RESOURCE_CEF_TYPES = {"Id": ["aws arn"], "InstanceId": ["aws ec2 instance id"], "Details.AwsEc2Instance.IpV4Addresses": ["ip"]}
+AWSSECURITYHUB_RESOURCE_CEF_TYPES = {
+    "Id": ["aws arn"],
+    "InstanceId": ["aws ec2 instance id"],
+    "Details.AwsEc2Instance.IpV4Addresses": ["ip"],
+}
 
 AWSSECURITYHUB_ERROR_TEST_CONNECTIVITY = "Test Connectivity Failed"
 AWSSECURITYHUB_SUCC_TEST_CONNECTIVITY = "Test Connectivity Passed"
@@ -67,22 +71,36 @@ AWSSECURITYHUB_ERROR_REGION_INVALID = "Specified region is not valid"
 AWSSECURITYHUB_ERROR_BOTO3_CLIENT_NOT_CREATED = "Could not create boto3 client: {error}"
 AWSSECURITYHUB_ERROR_INVALID_METHOD = "Invalid method: {method}"
 AWSSECURITYHUB_ERROR_BOTO3_CALL_FAILED = "Boto3 call to Security Hub failed: {error}"
-AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION = "Resource ec2 IP validation failed for all the provided IPs"
-AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION = "Network source IP validation failed validation failed for all the provided IPs"
-AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE = "Provided findings ID is already in {record_state}"
+AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION = (
+    "Resource ec2 IP validation failed for all the provided IPs"
+)
+AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION = (
+    "Network source IP validation failed validation failed for all the provided IPs"
+)
+AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE = (
+    "Provided findings ID is already in {record_state}"
+)
 AWSSECURITYHUB_ERROR_INVALID_FINDING_ID = "Please provide a valid findings ID"
 AWSSECURITYHUB_SUCC_ADD_NOTE = "Note added successfully to the provided findings ID"
-AWSSECURITYHUB_BAD_ASSET_CONFIG_ERROR_MESSAGE = "Please provide access keys or select assume role check box in asset configuration"
+AWSSECURITYHUB_BAD_ASSET_CONFIG_ERROR_MESSAGE = (
+    "Please provide access keys or select assume role check box in asset configuration"
+)
 
 # constants relating to 'get_error_message_from_exception'
-AWSSECURITYHUB_ERROR_MESSAGE_UNAVAILABLE = "Error message unavailable. Please check the asset configuration and|or action parameters."
+AWSSECURITYHUB_ERROR_MESSAGE_UNAVAILABLE = (
+    "Error message unavailable. Please check the asset configuration and|or action parameters."
+)
 AWSSECURITYHUB_ERROR_CODE_UNAVAILABLE = "Error code unavailable"
 AWSSECURITYHUB_PARSE_ERROR_MESSAGE = "Unable to parse the error message. Please check the asset configuration and|or action parameters"
 
 # constants relating to 'validate_integer'
 AWSSECURITYHUB_VALID_INT_MESSAGE = "Please provide a valid integer value in the {param}"
-AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE = "Please provide a valid non-zero positive integer value in {param}"
-AWSSECURITYHUB_NON_NEG_INT_MESSAGE = "Please provide a valid non-negative integer value in the {param}"
+AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE = (
+    "Please provide a valid non-zero positive integer value in {param}"
+)
+AWSSECURITYHUB_NON_NEG_INT_MESSAGE = (
+    "Please provide a valid non-negative integer value in the {param}"
+)
 AWSSECURITYHUB_LIMIT_KEY = "'limit' action parameter"
 AWSSECURITYHUB_POLL_NOW_DAYS_KEY = "'poll_now_days' configuration parameter"
 AWSSECURITYHUB_SCHEDULED_POLL_DAYS_KEY = "'scheduled_poll_days' configuration parameter"

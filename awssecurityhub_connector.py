@@ -66,12 +66,16 @@ class AwsSecurityHubConnector(BaseConnector):
         config = self.get_config()
 
         # integer validation for 'poll_now_days' configuration parameter
-        ret_val, self._poll_now_days = self._validate_integer(self, config["poll_now_days"], AWSSECURITYHUB_POLL_NOW_DAYS_KEY)
+        ret_val, self._poll_now_days = self._validate_integer(
+            self, config["poll_now_days"], AWSSECURITYHUB_POLL_NOW_DAYS_KEY
+        )
         if phantom.is_fail(ret_val):
             return self.get_status()
 
         # integer validation for 'scheduled_poll_days' configuration parameter
-        ret_val, self._scheduled_poll_days = self._validate_integer(self, config["scheduled_poll_days"], AWSSECURITYHUB_SCHEDULED_POLL_DAYS_KEY)
+        ret_val, self._scheduled_poll_days = self._validate_integer(
+            self, config["scheduled_poll_days"], AWSSECURITYHUB_SCHEDULED_POLL_DAYS_KEY
+        )
         if phantom.is_fail(ret_val):
             return self.get_status()
 
@@ -153,16 +157,24 @@ class AwsSecurityHubConnector(BaseConnector):
         if parameter is not None:
             try:
                 if not float(parameter).is_integer():
-                    return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)), None
+                    return action_result.set_status(
+                        phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
+                    ), None
 
                 parameter = int(parameter)
             except Exception:
-                return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)), None
+                return action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
+                ), None
 
             if parameter < 0:
-                return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_INT_MESSAGE.format(param=key)), None
+                return action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_INT_MESSAGE.format(param=key)
+                ), None
             if not allow_zero and parameter == 0:
-                return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE.format(param=key)), None
+                return action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE.format(param=key)
+                ), None
 
         return phantom.APP_SUCCESS, parameter
 
@@ -182,7 +194,9 @@ class AwsSecurityHubConnector(BaseConnector):
 
                 self.save_progress("Using temporary assume role credentials for action")
             except Exception as e:
-                return action_result.set_status(phantom.APP_ERROR, f"Failed to get temporary credentials: {e}")
+                return action_result.set_status(
+                    phantom.APP_ERROR, f"Failed to get temporary credentials: {e}"
+                )
 
         try:
             if self._access_key and self._secret_key:
@@ -201,7 +215,9 @@ class AwsSecurityHubConnector(BaseConnector):
 
         except Exception as e:
             error = self._get_error_message_from_exception(e)
-            return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CLIENT_NOT_CREATED.format(error=error))
+            return action_result.set_status(
+                phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CLIENT_NOT_CREATED.format(error=error)
+            )
 
         return phantom.APP_SUCCESS
 
@@ -209,13 +225,23 @@ class AwsSecurityHubConnector(BaseConnector):
         try:
             boto_func = getattr(self._client, method)
         except AttributeError:
-            return RetVal(action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_INVALID_METHOD.format(method=method)), None)
+            return RetVal(
+                action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_INVALID_METHOD.format(method=method)
+                ),
+                None,
+            )
 
         try:
             resp_json = boto_func(**kwargs)
         except Exception as e:
             error = self._get_error_message_from_exception(e)
-            return RetVal(action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CALL_FAILED.format(error=error)), None)
+            return RetVal(
+                action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CALL_FAILED.format(error=error)
+                ),
+                None,
+            )
 
         return phantom.APP_SUCCESS, resp_json
 
@@ -248,7 +274,9 @@ class AwsSecurityHubConnector(BaseConnector):
         container_dict["source_data_identifier"] = finding["Id"]
         container_dict["description"] = finding["Description"]
 
-        container_creation_status, container_creation_message, container_id = self.save_container(container=container_dict)
+        container_creation_status, container_creation_message, container_id = self.save_container(
+            container=container_dict
+        )
 
         if phantom.is_fail(container_creation_status):
             self.debug_print(container_creation_message)
@@ -317,7 +345,10 @@ class AwsSecurityHubConnector(BaseConnector):
         message_records = []
         while len(findings) < max_containers:
             ret_val, resp_json = self._make_boto_call(
-                action_result, "receive_message", QueueUrl=url, MaxNumberOfMessages=AWSSECURITYHUB_SQS_MESSAGE_LIMIT
+                action_result,
+                "receive_message",
+                QueueUrl=url,
+                MaxNumberOfMessages=AWSSECURITYHUB_SQS_MESSAGE_LIMIT,
             )
 
             if phantom.is_fail(ret_val):
@@ -331,14 +362,18 @@ class AwsSecurityHubConnector(BaseConnector):
                     message_dict = json.loads(message.get("Body", "{}"))
                 except Exception:
                     self.debug_print(
-                        "Skipping the following sqs message because of failure to extract finding object: {}".format(message.get("Body", "{}"))
+                        "Skipping the following sqs message because of failure to extract finding object: {}".format(
+                            message.get("Body", "{}")
+                        )
                     )
                     continue
 
                 if message_dict and message_dict.get("detail", {}).get("findings", []):
                     message_findings = message_dict["detail"]["findings"]
                 else:
-                    self.debug_print(f"Skipping the following sqs message because of failure to extract finding object: {message_dict}")
+                    self.debug_print(
+                        f"Skipping the following sqs message because of failure to extract finding object: {message_dict}"
+                    )
                     continue
 
                 remaining = max_containers - len(findings)
@@ -374,7 +409,9 @@ class AwsSecurityHubConnector(BaseConnector):
         else:
             start_date = self._state.get("last_ingested_date")
             if not start_date:
-                start_date = (datetime.now(timezone.utc) - timedelta(days=self._scheduled_poll_days)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                start_date = (
+                    datetime.now(timezone.utc) - timedelta(days=self._scheduled_poll_days)
+                ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
             filters = {"UpdatedAt": [{"Start": start_date, "End": end_date}]}
 
         findings = self._paginator("get_findings", filters, max_containers, action_result)
@@ -400,7 +437,9 @@ class AwsSecurityHubConnector(BaseConnector):
         sqs_message_records = []
         polling_sqs = bool(config.get("sqs_url"))
         if polling_sqs:
-            poll_result = self._poll_from_sqs(action_result, config["sqs_url"], container_count, param)
+            poll_result = self._poll_from_sqs(
+                action_result, config["sqs_url"], container_count, param
+            )
             if poll_result is None:
                 findings = None
             else:
@@ -427,7 +466,9 @@ class AwsSecurityHubConnector(BaseConnector):
             try:
                 container_id = self._create_container(finding)
             except Exception as exc:
-                self.debug_print(f"Error while creating container for finding {finding.get('Id', 'unknown')}: {exc}")
+                self.debug_print(
+                    f"Error while creating container for finding {finding.get('Id', 'unknown')}: {exc}"
+                )
                 container_id = None
 
             if not container_id:
@@ -438,14 +479,20 @@ class AwsSecurityHubConnector(BaseConnector):
 
             # Create artifacts for specific finding
             try:
-                artifacts_creation_status, artifacts_creation_message = self._create_artifacts(finding=finding, container_id=container_id)
+                artifacts_creation_status, artifacts_creation_message = self._create_artifacts(
+                    finding=finding, container_id=container_id
+                )
             except Exception as exc:
-                self.debug_print(f"Error while creating artifacts for finding {finding.get('Id', 'unknown')}: {exc}")
+                self.debug_print(
+                    f"Error while creating artifacts for finding {finding.get('Id', 'unknown')}: {exc}"
+                )
                 artifacts_creation_status = phantom.APP_ERROR
                 artifacts_creation_message = str(exc)
 
             if phantom.is_fail(artifacts_creation_status):
-                self.debug_print(f"Error while creating artifacts for container with ID {container_id}. {artifacts_creation_message}")
+                self.debug_print(
+                    f"Error while creating artifacts for container with ID {container_id}. {artifacts_creation_message}"
+                )
                 ingestion_failed = True
                 if not polling_sqs:
                     break
@@ -459,7 +506,11 @@ class AwsSecurityHubConnector(BaseConnector):
         if polling_sqs:
             for message_record in sqs_message_records:
                 finding_ids = set(message_record["finding_ids"])
-                if message_record["complete"] and finding_ids and finding_ids.issubset(successful_finding_ids):
+                if (
+                    message_record["complete"]
+                    and finding_ids
+                    and finding_ids.issubset(successful_finding_ids)
+                ):
                     ret_val, _ = self._make_boto_call(
                         action_result,
                         "delete_message",
@@ -468,7 +519,9 @@ class AwsSecurityHubConnector(BaseConnector):
                     )
                     if phantom.is_fail(ret_val):
                         ingestion_failed = True
-                        self.debug_print("Could not delete a fully ingested SQS message; it will be retried.")
+                        self.debug_print(
+                            "Could not delete a fully ingested SQS message; it will be retried."
+                        )
         elif not self.is_poll_now():
             if last_successful_updated_at:
                 self._state["last_ingested_date"] = last_successful_updated_at
@@ -478,7 +531,10 @@ class AwsSecurityHubConnector(BaseConnector):
                 self._state["first_run"] = False
 
         if ingestion_failed:
-            return action_result.set_status(phantom.APP_ERROR, "One or more findings were not durably ingested and will be retried")
+            return action_result.set_status(
+                phantom.APP_ERROR,
+                "One or more findings were not durably ingested and will be retried",
+            )
 
         return action_result.set_status(phantom.APP_SUCCESS)
 
@@ -505,12 +561,18 @@ class AwsSecurityHubConnector(BaseConnector):
         filters = dict()
 
         if resource_id:
-            filters.update({"ResourceId": [{"Value": resource_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]})
+            filters.update(
+                {"ResourceId": [{"Value": resource_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+            )
 
         if is_archived:
-            filters.update({"RecordState": [{"Value": "ARCHIVED", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]})
+            filters.update(
+                {"RecordState": [{"Value": "ARCHIVED", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+            )
         else:
-            filters.update({"RecordState": [{"Value": "ACTIVE", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]})
+            filters.update(
+                {"RecordState": [{"Value": "ACTIVE", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+            )
 
         if resource_ec2_ipv4_addresses:
             ip_add_list = list()
@@ -526,7 +588,9 @@ class AwsSecurityHubConnector(BaseConnector):
                         )
 
             if not ip_add_list:
-                return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION)
+                return action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION
+                )
 
             filters.update({"ResourceAwsEc2InstanceIpV4Addresses": ip_add_list})
 
@@ -544,15 +608,29 @@ class AwsSecurityHubConnector(BaseConnector):
                         )
 
             if not ip_add_list:
-                return action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION)
+                return action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION
+                )
 
             filters.update({"NetworkSourceIpV4": ip_add_list})
 
         if network_source_mac:
-            filters.update({"NetworkSourceMac": [{"Value": network_source_mac, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]})
+            filters.update(
+                {
+                    "NetworkSourceMac": [
+                        {"Value": network_source_mac, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}
+                    ]
+                }
+            )
 
         if resource_region:
-            filters.update({"ResourceRegion": [{"Value": resource_region, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]})
+            filters.update(
+                {
+                    "ResourceRegion": [
+                        {"Value": resource_region, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}
+                    ]
+                }
+            )
 
         list_findings = self._paginator("get_findings", filters, limit, action_result)
 
@@ -584,16 +662,25 @@ class AwsSecurityHubConnector(BaseConnector):
         while True:
             page_count += 1
             if page_count > AWSSECURITYHUB_MAX_PAGINATION_PAGES:
-                action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED)
+                action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
+                )
                 return None
 
             if next_token:
                 ret_val, response = self._make_boto_call(
-                    action_result, method_name, Filters=filters, NextToken=next_token, MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT
+                    action_result,
+                    method_name,
+                    Filters=filters,
+                    NextToken=next_token,
+                    MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
                 )
             else:
                 ret_val, response = self._make_boto_call(
-                    action_result, method_name, Filters=filters, MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT
+                    action_result,
+                    method_name,
+                    Filters=filters,
+                    MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
                 )
 
             if phantom.is_fail(ret_val):
@@ -610,11 +697,15 @@ class AwsSecurityHubConnector(BaseConnector):
                 break
 
             if len(list_items) >= AWSSECURITYHUB_MAX_PAGINATION_ITEMS:
-                action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED)
+                action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
+                )
                 return None
 
             if next_token in seen_tokens:
-                action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_TOKEN_REPEATED)
+                action_result.set_status(
+                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_TOKEN_REPEATED
+                )
                 return None
             seen_tokens.add(next_token)
 
@@ -670,7 +761,10 @@ class AwsSecurityHubConnector(BaseConnector):
             if finding.get("Id") == findings_id:
                 if record_state and finding.get("RecordState") == record_state:
                     action_result.set_status(
-                        phantom.APP_SUCCESS, AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(record_state=record_state)
+                        phantom.APP_SUCCESS,
+                        AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(
+                            record_state=record_state
+                        ),
                     )
                     return (True, False, finding)
                 valid_finding = finding
@@ -691,7 +785,9 @@ class AwsSecurityHubConnector(BaseConnector):
         findings_id = param["findings_id"]
         note_time = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
-        valid_findings_id, to_archive, finding = self._validate_findings_id(findings_id, "ARCHIVED", action_result)
+        valid_findings_id, to_archive, finding = self._validate_findings_id(
+            findings_id, "ARCHIVED", action_result
+        )
 
         if not (valid_findings_id and to_archive):
             return action_result.get_status()
@@ -707,13 +803,28 @@ class AwsSecurityHubConnector(BaseConnector):
             overwrite = param.get("overwrite", False) or "Note" not in finding
             note = note + ("" if overwrite else ("\n\n" + finding["Note"]["Text"]))
 
-            note1 = {"Text": "(Splunk SOAR - {} time is {}) {}".format("Archived updated", note_time, note), "UpdatedBy": "automation-splunk"}
+            note1 = {
+                "Text": "(Splunk SOAR - {} time is {}) {}".format(
+                    "Archived updated", note_time, note
+                ),
+                "UpdatedBy": "automation-splunk",
+            }
 
             # Add the note
-            ret_val, response = self._make_boto_call(action_result, "update_findings", Filters=filters, Note=note1, RecordState="ARCHIVED")
+            ret_val, response = self._make_boto_call(
+                action_result,
+                "update_findings",
+                Filters=filters,
+                Note=note1,
+                RecordState="ARCHIVED",
+            )
         else:
-            ret_val, response = self._make_boto_call(action_result, "update_findings", Filters=filters, RecordState="ARCHIVED")
-            summary["archive_note"] = "Note is not added as it is not provided in the input parameters of the action"
+            ret_val, response = self._make_boto_call(
+                action_result, "update_findings", Filters=filters, RecordState="ARCHIVED"
+            )
+            summary["archive_note"] = (
+                "Note is not added as it is not provided in the input parameters of the action"
+            )
 
         if phantom.is_fail(ret_val):
             summary["archive_note"] = "Error occurred while adding note"
@@ -734,7 +845,9 @@ class AwsSecurityHubConnector(BaseConnector):
         findings_id = param["findings_id"]
         note_time = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
-        valid_findings_id, to_unarchive, finding = self._validate_findings_id(findings_id, "ACTIVE", action_result)
+        valid_findings_id, to_unarchive, finding = self._validate_findings_id(
+            findings_id, "ACTIVE", action_result
+        )
 
         if not (valid_findings_id and to_unarchive):
             return action_result.get_status()
@@ -750,13 +863,24 @@ class AwsSecurityHubConnector(BaseConnector):
             overwrite = param.get("overwrite", False) or "Note" not in finding
             note = note + ("" if overwrite else ("\n\n" + finding["Note"]["Text"]))
 
-            note1 = {"Text": "(Splunk SOAR - {} time is {}) {}".format("Unarchived updated", note_time, note), "UpdatedBy": "automation-splunk"}
+            note1 = {
+                "Text": "(Splunk SOAR - {} time is {}) {}".format(
+                    "Unarchived updated", note_time, note
+                ),
+                "UpdatedBy": "automation-splunk",
+            }
 
             # Add the note
-            ret_val, response = self._make_boto_call(action_result, "update_findings", Filters=filters, Note=note1, RecordState="ACTIVE")
+            ret_val, response = self._make_boto_call(
+                action_result, "update_findings", Filters=filters, Note=note1, RecordState="ACTIVE"
+            )
         else:
-            ret_val, response = self._make_boto_call(action_result, "update_findings", Filters=filters, RecordState="ACTIVE")
-            summary["unarchive_note"] = "Note is not added as it is not provided in the input parameters of the action"
+            ret_val, response = self._make_boto_call(
+                action_result, "update_findings", Filters=filters, RecordState="ACTIVE"
+            )
+            summary["unarchive_note"] = (
+                "Note is not added as it is not provided in the input parameters of the action"
+            )
 
         if phantom.is_fail(ret_val):
             summary["unarchive_note"] = "Error occurred while adding note"
@@ -789,7 +913,9 @@ class AwsSecurityHubConnector(BaseConnector):
         note = note.replace("\\", "\\\\").replace('"', '\\"')
         note1 = {"Text": f"(Splunk SOAR - {note_time}) {note}", "UpdatedBy": "automation-splunk"}
 
-        ret_val, response = self._make_boto_call(action_result, "update_findings", Filters=filters, Note=note1)
+        ret_val, response = self._make_boto_call(
+            action_result, "update_findings", Filters=filters, Note=note1
+        )
 
         if phantom.is_fail(ret_val):
             return action_result.get_status()
@@ -837,7 +963,9 @@ if __name__ == "__main__":
     argparser.add_argument("input_test_json", help="Input Test JSON file")
     argparser.add_argument("-u", "--username", help="username", required=False)
     argparser.add_argument("-p", "--password", help="password", required=False)
-    argparser.add_argument("-v", "--verify", action="store_true", help="verify", required=False, default=False)
+    argparser.add_argument(
+        "-v", "--verify", action="store_true", help="verify", required=False, default=False
+    )
 
     args = argparser.parse_args()
     session_id = None
@@ -856,7 +984,9 @@ if __name__ == "__main__":
         try:
             login_url = BaseConnector._get_phantom_base_url() + "/login"
             print("Accessing the Login page")
-            r = requests.get(login_url, verify=verify, timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT)
+            r = requests.get(
+                login_url, verify=verify, timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT
+            )
             csrftoken = r.cookies["csrftoken"]
 
             data = dict()
@@ -869,7 +999,13 @@ if __name__ == "__main__":
             headers["Referer"] = login_url
 
             print("Logging into Platform to get the session id")
-            r2 = requests.post(login_url, verify=verify, data=data, headers=headers, timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT)
+            r2 = requests.post(
+                login_url,
+                verify=verify,
+                data=data,
+                headers=headers,
+                timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT,
+            )
             session_id = r2.cookies["sessionid"]
         except Exception as e:
             print("Unable to get session id from the platfrom. Error: " + str(e))
