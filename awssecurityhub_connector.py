@@ -26,7 +26,7 @@ from botocore.config import Config
 from phantom.action_result import ActionResult
 from phantom.base_connector import BaseConnector
 
-from awssecurityhub_consts import *
+import awssecurityhub_consts as consts
 
 
 class RetVal(tuple):
@@ -61,27 +61,29 @@ class AwsSecurityHubConnector(BaseConnector):
         if not isinstance(self._state, dict):
             self.debug_print("Resetting the state file with the default format")
             self._state = {"app_version": self.get_app_json().get("app_version")}
-            return self.set_status(phantom.APP_ERROR, AWSSECURITYHUB_STATE_FILE_CORRUPT_ERROR)
+            return self.set_status(
+                phantom.APP_ERROR, consts.AWSSECURITYHUB_STATE_FILE_CORRUPT_ERROR
+            )
 
         config = self.get_config()
 
         # integer validation for 'poll_now_days' configuration parameter
         ret_val, self._poll_now_days = self._validate_integer(
-            self, config["poll_now_days"], AWSSECURITYHUB_POLL_NOW_DAYS_KEY
+            self, config["poll_now_days"], consts.AWSSECURITYHUB_POLL_NOW_DAYS_KEY
         )
         if phantom.is_fail(ret_val):
             return self.get_status()
 
         # integer validation for 'scheduled_poll_days' configuration parameter
         ret_val, self._scheduled_poll_days = self._validate_integer(
-            self, config["scheduled_poll_days"], AWSSECURITYHUB_SCHEDULED_POLL_DAYS_KEY
+            self, config["scheduled_poll_days"], consts.AWSSECURITYHUB_SCHEDULED_POLL_DAYS_KEY
         )
         if phantom.is_fail(ret_val):
             return self.get_status()
 
-        self._region = AWSSECURITYHUB_REGION_DICT.get(config["region"])
+        self._region = consts.AWSSECURITYHUB_REGION_DICT.get(config["region"])
         if not self._region:
-            return self.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_REGION_INVALID)
+            return self.set_status(phantom.APP_ERROR, consts.AWSSECURITYHUB_ERROR_REGION_INVALID)
 
         if config.get("use_role"):
             credentials = self._handle_get_ec2_role()
@@ -98,7 +100,9 @@ class AwsSecurityHubConnector(BaseConnector):
         self._secret_key = config.get("secret_key")
 
         if not (self._access_key and self._secret_key):
-            return self.set_status(phantom.APP_ERROR, AWSSECURITYHUB_BAD_ASSET_CONFIG_ERROR_MESSAGE)
+            return self.set_status(
+                phantom.APP_ERROR, consts.AWSSECURITYHUB_BAD_ASSET_CONFIG_ERROR_MESSAGE
+            )
 
         self._proxy = {}
         env_vars = config.get("_reserved_environment_variables", {})
@@ -121,8 +125,8 @@ class AwsSecurityHubConnector(BaseConnector):
         :return: error message
         """
 
-        error_code = AWSSECURITYHUB_ERROR_CODE_UNAVAILABLE
-        error_message = AWSSECURITYHUB_ERROR_MESSAGE_UNAVAILABLE
+        error_code = consts.AWSSECURITYHUB_ERROR_CODE_UNAVAILABLE
+        error_message = consts.AWSSECURITYHUB_ERROR_MESSAGE_UNAVAILABLE
 
         self.error_print("Error occurred.", e)
 
@@ -158,22 +162,23 @@ class AwsSecurityHubConnector(BaseConnector):
             try:
                 if not float(parameter).is_integer():
                     return action_result.set_status(
-                        phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
+                        phantom.APP_ERROR, consts.AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
                     ), None
 
                 parameter = int(parameter)
             except Exception:
                 return action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_VALID_INT_MESSAGE.format(param=key)
                 ), None
 
             if parameter < 0:
                 return action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_INT_MESSAGE.format(param=key)
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_NON_NEG_INT_MESSAGE.format(param=key)
                 ), None
             if not allow_zero and parameter == 0:
                 return action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE.format(param=key)
+                    phantom.APP_ERROR,
+                    consts.AWSSECURITYHUB_NON_NEG_NON_ZERO_INT_MESSAGE.format(param=key),
                 ), None
 
         return phantom.APP_SUCCESS, parameter
@@ -216,7 +221,8 @@ class AwsSecurityHubConnector(BaseConnector):
         except Exception as e:
             error = self._get_error_message_from_exception(e)
             return action_result.set_status(
-                phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CLIENT_NOT_CREATED.format(error=error)
+                phantom.APP_ERROR,
+                consts.AWSSECURITYHUB_ERROR_BOTO3_CLIENT_NOT_CREATED.format(error=error),
             )
 
         return phantom.APP_SUCCESS
@@ -227,7 +233,8 @@ class AwsSecurityHubConnector(BaseConnector):
         except AttributeError:
             return RetVal(
                 action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_INVALID_METHOD.format(method=method)
+                    phantom.APP_ERROR,
+                    consts.AWSSECURITYHUB_ERROR_INVALID_METHOD.format(method=method),
                 ),
                 None,
             )
@@ -238,7 +245,8 @@ class AwsSecurityHubConnector(BaseConnector):
             error = self._get_error_message_from_exception(e)
             return RetVal(
                 action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_BOTO3_CALL_FAILED.format(error=error)
+                    phantom.APP_ERROR,
+                    consts.AWSSECURITYHUB_ERROR_BOTO3_CALL_FAILED.format(error=error),
                 ),
                 None,
             )
@@ -256,10 +264,10 @@ class AwsSecurityHubConnector(BaseConnector):
         ret_val, _ = self._make_boto_call(action_result, "get_findings", MaxResults=1)
 
         if phantom.is_fail(ret_val):
-            self.save_progress(AWSSECURITYHUB_ERROR_TEST_CONNECTIVITY)
+            self.save_progress(consts.AWSSECURITYHUB_ERROR_TEST_CONNECTIVITY)
             return ret_val
 
-        self.save_progress(AWSSECURITYHUB_SUCC_TEST_CONNECTIVITY)
+        self.save_progress(consts.AWSSECURITYHUB_SUCC_TEST_CONNECTIVITY)
         return action_result.set_status(phantom.APP_SUCCESS)
 
     def _create_container(self, finding):
@@ -310,7 +318,7 @@ class AwsSecurityHubConnector(BaseConnector):
             if "Details" in resource:
                 resource_artifact["cef"].update(resource.pop("Details"))
             resource_artifact["cef"].update(resource)
-            resource_artifact["cef_types"] = AWSSECURITYHUB_RESOURCE_CEF_TYPES
+            resource_artifact["cef_types"] = consts.AWSSECURITYHUB_RESOURCE_CEF_TYPES
 
             # Extract the InstanceId from the ARN
             if "instance/" in resource["Id"]:
@@ -325,7 +333,7 @@ class AwsSecurityHubConnector(BaseConnector):
         finding_artifact["container_id"] = container_id
         finding_artifact["source_data_identifier"] = finding["Id"]
         finding_artifact["cef"] = finding
-        finding_artifact["cef_types"] = AWSSECURITYHUB_FINDING_CEF_TYPES
+        finding_artifact["cef_types"] = consts.AWSSECURITYHUB_FINDING_CEF_TYPES
         artifacts.append(finding_artifact)
 
         create_artifact_status, create_artifact_message, _ = self.save_artifacts(artifacts)
@@ -348,7 +356,7 @@ class AwsSecurityHubConnector(BaseConnector):
                 action_result,
                 "receive_message",
                 QueueUrl=url,
-                MaxNumberOfMessages=AWSSECURITYHUB_SQS_MESSAGE_LIMIT,
+                MaxNumberOfMessages=consts.AWSSECURITYHUB_SQS_MESSAGE_LIMIT,
             )
 
             if phantom.is_fail(ret_val):
@@ -547,7 +555,9 @@ class AwsSecurityHubConnector(BaseConnector):
         limit = param.get("limit")
 
         # integer validation for 'limit' action parameter
-        ret_val, limit = self._validate_integer(action_result, limit, AWSSECURITYHUB_LIMIT_KEY)
+        ret_val, limit = self._validate_integer(
+            action_result, limit, consts.AWSSECURITYHUB_LIMIT_KEY
+        )
         if phantom.is_fail(ret_val):
             return action_result.get_status()
 
@@ -562,16 +572,28 @@ class AwsSecurityHubConnector(BaseConnector):
 
         if resource_id:
             filters.update(
-                {"ResourceId": [{"Value": resource_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+                {
+                    "ResourceId": [
+                        {"Value": resource_id, "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}
+                    ]
+                }
             )
 
         if is_archived:
             filters.update(
-                {"RecordState": [{"Value": "ARCHIVED", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+                {
+                    "RecordState": [
+                        {"Value": "ARCHIVED", "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}
+                    ]
+                }
             )
         else:
             filters.update(
-                {"RecordState": [{"Value": "ACTIVE", "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+                {
+                    "RecordState": [
+                        {"Value": "ACTIVE", "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}
+                    ]
+                }
             )
 
         if resource_ec2_ipv4_addresses:
@@ -589,7 +611,7 @@ class AwsSecurityHubConnector(BaseConnector):
 
             if not ip_add_list:
                 return action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_ERROR_ALL_RESOURCE_IP_VALIDATION
                 )
 
             filters.update({"ResourceAwsEc2InstanceIpV4Addresses": ip_add_list})
@@ -609,7 +631,7 @@ class AwsSecurityHubConnector(BaseConnector):
 
             if not ip_add_list:
                 return action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_ERROR_ALL_NETWORK_IP_VALIDATION
                 )
 
             filters.update({"NetworkSourceIpV4": ip_add_list})
@@ -618,7 +640,10 @@ class AwsSecurityHubConnector(BaseConnector):
             filters.update(
                 {
                     "NetworkSourceMac": [
-                        {"Value": network_source_mac, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}
+                        {
+                            "Value": network_source_mac,
+                            "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS,
+                        }
                     ]
                 }
             )
@@ -627,7 +652,10 @@ class AwsSecurityHubConnector(BaseConnector):
             filters.update(
                 {
                     "ResourceRegion": [
-                        {"Value": resource_region, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}
+                        {
+                            "Value": resource_region,
+                            "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS,
+                        }
                     ]
                 }
             )
@@ -661,9 +689,9 @@ class AwsSecurityHubConnector(BaseConnector):
 
         while True:
             page_count += 1
-            if page_count > AWSSECURITYHUB_MAX_PAGINATION_PAGES:
+            if page_count > consts.AWSSECURITYHUB_MAX_PAGINATION_PAGES:
                 action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
                 )
                 return None
 
@@ -673,14 +701,14 @@ class AwsSecurityHubConnector(BaseConnector):
                     method_name,
                     Filters=filters,
                     NextToken=next_token,
-                    MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
+                    MaxResults=consts.AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
                 )
             else:
                 ret_val, response = self._make_boto_call(
                     action_result,
                     method_name,
                     Filters=filters,
-                    MaxResults=AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
+                    MaxResults=consts.AWSSECURITYHUB_MAX_PER_PAGE_LIMIT,
                 )
 
             if phantom.is_fail(ret_val):
@@ -696,15 +724,15 @@ class AwsSecurityHubConnector(BaseConnector):
             if not next_token:
                 break
 
-            if len(list_items) >= AWSSECURITYHUB_MAX_PAGINATION_ITEMS:
+            if len(list_items) >= consts.AWSSECURITYHUB_MAX_PAGINATION_ITEMS:
                 action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_PAGINATION_LIMIT_EXCEEDED
                 )
                 return None
 
             if next_token in seen_tokens:
                 action_result.set_status(
-                    phantom.APP_ERROR, AWSSECURITYHUB_PAGINATION_TOKEN_REPEATED
+                    phantom.APP_ERROR, consts.AWSSECURITYHUB_PAGINATION_TOKEN_REPEATED
                 )
                 return None
             seen_tokens.add(next_token)
@@ -724,7 +752,9 @@ class AwsSecurityHubConnector(BaseConnector):
         if not (valid_findings_id and finding):
             return action_result.get_status()
 
-        filters = {"Id": [{"Value": findings_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+        filters = {
+            "Id": [{"Value": findings_id, "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}]
+        }
         ret_val, response = self._make_boto_call(action_result, "get_findings", Filters=filters)
 
         if phantom.is_fail(ret_val):
@@ -749,7 +779,9 @@ class AwsSecurityHubConnector(BaseConnector):
     def _validate_findings_id(self, findings_id, record_state, action_result):
         valid_finding = None
 
-        filters = {"Id": [{"Comparison": AWSSECURITYHUB_EQUALS_CONSTS, "Value": findings_id}]}
+        filters = {
+            "Id": [{"Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS, "Value": findings_id}]
+        }
 
         # Validation of the correctness of the findings_id
         list_findings = self._paginator("get_findings", filters, None, action_result)
@@ -762,7 +794,7 @@ class AwsSecurityHubConnector(BaseConnector):
                 if record_state and finding.get("RecordState") == record_state:
                     action_result.set_status(
                         phantom.APP_SUCCESS,
-                        AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(
+                        consts.AWSSECURITYHUB_ERROR_FINDING_ID_IN_RECORD_STATE.format(
                             record_state=record_state
                         ),
                     )
@@ -770,7 +802,9 @@ class AwsSecurityHubConnector(BaseConnector):
                 valid_finding = finding
                 break
         else:
-            action_result.set_status(phantom.APP_ERROR, AWSSECURITYHUB_ERROR_INVALID_FINDING_ID)
+            action_result.set_status(
+                phantom.APP_ERROR, consts.AWSSECURITYHUB_ERROR_INVALID_FINDING_ID
+            )
             return (False, False, None)
 
         return (True, True, valid_finding)
@@ -792,7 +826,9 @@ class AwsSecurityHubConnector(BaseConnector):
         if not (valid_findings_id and to_archive):
             return action_result.get_status()
 
-        filters = {"Id": [{"Value": findings_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+        filters = {
+            "Id": [{"Value": findings_id, "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}]
+        }
 
         summary = action_result.update_summary({})
         summary["archive_note"] = "Added successfully"
@@ -852,7 +888,9 @@ class AwsSecurityHubConnector(BaseConnector):
         if not (valid_findings_id and to_unarchive):
             return action_result.get_status()
 
-        filters = {"Id": [{"Value": findings_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+        filters = {
+            "Id": [{"Value": findings_id, "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}]
+        }
 
         summary = action_result.update_summary({})
         summary["unarchive_note"] = "Added successfully"
@@ -909,7 +947,9 @@ class AwsSecurityHubConnector(BaseConnector):
 
         note = param["note"] + ("" if overwrite else ("\n\n" + finding["Note"]["Text"]))
 
-        filters = {"Id": [{"Value": findings_id, "Comparison": AWSSECURITYHUB_EQUALS_CONSTS}]}
+        filters = {
+            "Id": [{"Value": findings_id, "Comparison": consts.AWSSECURITYHUB_EQUALS_CONSTS}]
+        }
         note = note.replace("\\", "\\\\").replace('"', '\\"')
         note1 = {"Text": f"(Splunk SOAR - {note_time}) {note}", "UpdatedBy": "automation-splunk"}
 
@@ -924,7 +964,7 @@ class AwsSecurityHubConnector(BaseConnector):
 
         summary = action_result.update_summary({})
         summary["add_note"] = "Success"
-        return action_result.set_status(phantom.APP_SUCCESS, AWSSECURITYHUB_SUCC_ADD_NOTE)
+        return action_result.set_status(phantom.APP_SUCCESS, consts.AWSSECURITYHUB_SUCC_ADD_NOTE)
 
     def handle_action(self, param):
         self.debug_print(f"action_id: {self.get_action_identifier()}")
@@ -985,7 +1025,7 @@ if __name__ == "__main__":
             login_url = BaseConnector._get_phantom_base_url() + "/login"
             print("Accessing the Login page")
             r = requests.get(
-                login_url, verify=verify, timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT
+                login_url, verify=verify, timeout=consts.AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT
             )
             csrftoken = r.cookies["csrftoken"]
 
@@ -1004,7 +1044,7 @@ if __name__ == "__main__":
                 verify=verify,
                 data=data,
                 headers=headers,
-                timeout=AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT,
+                timeout=consts.AWSSECURITYHUB_DEFAULT_REQUEST_TIMEOUT,
             )
             session_id = r2.cookies["sessionid"]
         except Exception as e:
