@@ -4,7 +4,7 @@ Publisher: Splunk <br>
 Connector Version: 2.4.4 <br>
 Product Vendor: AWS <br>
 Product Name: Security Hub <br>
-Minimum Product Version: 5.5.0
+Minimum Product Version: 7.0.0
 
 This app integrates with AWS Security Hub to ingest findings
 
