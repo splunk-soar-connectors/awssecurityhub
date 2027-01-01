@@ -1,4 +1,4 @@
-# File: awssecurityhub_view.py
+# This source file is awssecurityhub_view.py.
 #
 # Copyright (c) 2019-2026 Splunk Inc.
 #
