@@ -624,7 +624,7 @@ class AwsSecurityHubConnector(BaseConnector):
                     try:
                         ipaddress.ip_address(str(ip_add))
                         ip_add_list.append({"Cidr": ip_add})
-                    except:
+                    except BaseException:
                         self.debug_print(
                             f"Resource ec2 IP validation failed for {ip_add}. Hence, skipping this IP address from being added to the filter."
                         )
